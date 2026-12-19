@@ -197,9 +197,24 @@ def incoming():
             rows += con.execute(
                 f"SELECT {cols}, recipient FROM moves WHERE recipient = ? AND op = 'TRANSFER' AND height < ? "
                 "ORDER BY height DESC LIMIT ?", (genesis, before, limit + 1)).fetchall()
-    rows = sorted((dict(r) for r in rows), key=lambda r: (r["height"], r["idx"]), reverse=True)
-    more = len(rows) > limit
-    rows = rows[:limit]
+        rows = sorted((dict(r) for r in rows), key=lambda r: (r["height"], r["idx"]), reverse=True)
+        more = len(rows) > limit
+        rows = rows[:limit]
+        #finish the last block so before=<lowest height> never skips part of a block
+        if more:
+            last = rows[-1]["height"]
+            seen = {(r["txid"], r["idx"]) for r in rows}
+            rest = []
+            if addrs:
+                rest += con.execute(
+                    f"SELECT {cols} FROM moves WHERE op = 'DEBIT' AND to_addr IN ({marks}) AND height = ?",
+                    (*addrs, last)).fetchall()
+            if genesis and transfers:
+                rest += con.execute(
+                    f"SELECT {cols}, recipient FROM moves WHERE recipient = ? AND op = 'TRANSFER' AND height = ?",
+                    (genesis, last)).fetchall()
+            rest = sorted((dict(r) for r in rest), key=lambda r: r["idx"], reverse=True)
+            rows += [r for r in rest if (r["txid"], r["idx"]) not in seen]
     return jsonify({"result": rows, "next": rows[-1]["height"] if more else None, "transfers": transfers})
 
 
