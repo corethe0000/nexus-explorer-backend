@@ -4,6 +4,8 @@ import os
 import sqlite3
 import time
 
+import requests
+
 from flask import Blueprint, jsonify, request
 
 from indexer import LARGEST_PERIODS, LARGEST_ROWS, REWARD_OPS, TX_KINDS, api, get_meta, legacy_inputs_low
@@ -384,6 +386,12 @@ KNOWN_CACHES = {"richlist", "trustlist", "globalnames", "namespaces", "tokens", 
 USER_ACCOUNTS = (("finance/get/account", "default"), ("finance/get/trust", "trust"))
 
 
+#username lookups cost the node up to two calls each, answers are kept a few minutes
+USER_CACHE_SECONDS = 300
+USER_CACHE_MAX = 5000
+user_cache = {}
+
+
 @bp.route("/user/<username>")
 def find_user(username):
     """Signature chain of a username: the chain keeps no plain usernames, but every profile
@@ -391,11 +399,25 @@ def find_user(username):
     name = username.strip()
     if not name or ":" in name or len(name) > SEARCH_MAX_LEN:
         return jsonify({"result": None})
+    hit = user_cache.get(name)
+    if hit and time.time() - hit[0] < USER_CACHE_SECONDS:
+        return jsonify({"result": hit[1]})
+    result, failed = None, False
     for path, account in USER_ACCOUNTS:
         try:
-            owner = (api(path, name=f"{name}:{account}") or {}).get("owner")
-        except Exception:
+            owner = (api(path, _timeout=15, name=f"{name}:{account}") or {}).get("owner")
+        except requests.HTTPError:
+            #the node answers an error for a name it does not know
             owner = None
+        except Exception:
+            owner, failed = None, True
         if owner:
-            return jsonify({"result": {"username": name, "genesis": owner}})
-    return jsonify({"result": None})
+            result = {"username": name, "genesis": owner}
+            break
+    #a node that did not answer is no proof the name is unknown
+    if failed and not result:
+        return jsonify({"result": None})
+    if len(user_cache) >= USER_CACHE_MAX:
+        user_cache.clear()
+    user_cache[name] = (time.time(), result)
+    return jsonify({"result": result})

@@ -222,8 +222,8 @@ def register_id(address):
     return b"".join(raw[i:i + 4] for i in range(28, -1, -4)).hex()
 
 
-def api(path, **params):
-    r = requests.get(f"{SERVER_URL}/{path}", params=params, timeout=120)
+def api(path, _timeout=120, **params):
+    r = requests.get(f"{SERVER_URL}/{path}", params=params, timeout=_timeout)
     r.raise_for_status()
     return r.json()["result"]
 
