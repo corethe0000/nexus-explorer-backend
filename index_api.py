@@ -124,8 +124,9 @@ def moves_page(con, addrs, before, limit, ops=None, skip_ops=None):
     found = []
     for col in ("from_addr", "to_addr"):
         for a in addrs:
+            #DISTINCT: the limit counts transactions, one legacy tx can spend dozens of inputs of one address
             found += con.execute(
-                f"SELECT txid, height FROM moves WHERE {col} = ? AND height < ?{where} "
+                f"SELECT DISTINCT txid, height FROM moves WHERE {col} = ? AND height < ?{where} "
                 "ORDER BY height DESC LIMIT ?", (a, before, *extra, limit + 1)).fetchall()
     found = sorted(set(found), key=lambda r: r[1], reverse=True)
     full = len(found) > limit
