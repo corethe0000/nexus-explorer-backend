@@ -68,7 +68,7 @@ def transactions():
     if not con:
         return unavailable()
     limit = arg_int("limit", 25, 1, MAX_LIMIT)
-    before = arg_int("before", 2 ** 31)
+    before = arg_int("before", 2 ** 31, 0, 2 ** 31)
     where, params = "height < ?", [before]
     if request.args.get("transfers") == "1":
         where += " AND is_reward = 0 AND type != 'unreadable'"
@@ -156,7 +156,7 @@ def address_transactions(addr):
     if not con:
         return unavailable()
     limit = arg_int("limit", 25, 1, MAX_LIMIT)
-    before = arg_int("before", 2 ** 31)
+    before = arg_int("before", 2 ** 31, 0, 2 ** 31)
     ops = REGISTER_OPS if request.args.get("registers") == "1" else None
     with con:
         rows, nxt = moves_page(con, [addr], before, limit, ops=ops)
@@ -183,7 +183,7 @@ def incoming():
     if not con:
         return unavailable()
     limit = arg_int("limit", 100, 1, MAX_LIMIT)
-    before = arg_int("before", 2 ** 31)
+    before = arg_int("before", 2 ** 31, 0, 2 ** 31)
     cols = "op, txid, idx, height, time, from_addr, from_name, to_addr, to_name, amount, ticker"
     rows = []
     with con:
@@ -315,7 +315,7 @@ def owner_transactions(genesis):
     if not con:
         return unavailable()
     limit = arg_int("limit", 25, 1, MAX_LIMIT)
-    before = arg_int("before", 2 ** 31)
+    before = arg_int("before", 2 ** 31, 0, 2 ** 31)
     skip = REWARD_OPS if request.args.get("transfers") == "1" else None
     try:
         with con:
