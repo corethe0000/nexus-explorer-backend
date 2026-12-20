@@ -238,6 +238,70 @@ def address_rewards(addr):
                     "last30": {"count": last[0], "amount": round(last[1] or 0, 6)}})
 
 
+#most moves an account page sums; bigger accounts get the newest ones
+FLOW_MAX_MOVES = 200000
+FLOW_TOP = 8
+
+
+def is_legacy(addr):
+    return bool(addr) and not addr.startswith("8")
+
+
+@bp.route("/address/<addr>/flow")
+def address_flow(addr):
+    """Sent, received and rewards per UTC month and ticker, and the addresses dealt with most.
+    Counted like the explorer's netForAddresses: a payment counts on the sender's DEBIT and on
+    the receiver's CREDIT, a payment taken back (CREDIT to itself) counts as received"""
+    con = db()
+    if not con:
+        return unavailable()
+    with con:
+        rows = con.execute(
+            "SELECT time, op, from_addr, to_addr, amount, ticker FROM ("
+            "SELECT time, op, from_addr, to_addr, amount, ticker, height FROM moves WHERE from_addr = ? "
+            "UNION ALL SELECT time, op, from_addr, to_addr, amount, ticker, height FROM moves "
+            "WHERE to_addr = ? AND (from_addr IS NULL OR from_addr <> ?)) "
+            "WHERE amount IS NOT NULL ORDER BY height DESC LIMIT ?",
+            (addr, addr, addr, FLOW_MAX_MOVES + 1)).fetchall()
+    cut = len(rows) > FLOW_MAX_MOVES
+    months, parties = {}, {}
+    for t, op, frm, to, amount, ticker in rows[:FLOW_MAX_MOVES]:
+        mine_to, mine_from = to == addr, frm == addr
+        if mine_to and mine_from:
+            if op != "CREDIT":
+                continue
+            side, other = "received", None
+        elif op in REWARD_OPS:
+            if not mine_to:
+                continue
+            side, other = "rewards", None
+        elif mine_to:
+            #the receiver gains on the CREDIT that claims the payment
+            if op == "DEBIT" or (op == "LEGACY" and not is_legacy(to)):
+                continue
+            side, other = "received", frm
+        else:
+            #the sender's CREDIT is the receiver claiming, already counted on the DEBIT
+            if op == "CREDIT":
+                continue
+            side, other = "sent", to
+        month = time.strftime("%Y-%m", time.gmtime(t))
+        key = (month, ticker or "")
+        m = months.setdefault(key, {"month": month, "ticker": ticker or "", "sent": 0.0,
+                                    "received": 0.0, "rewards": 0.0, "count": 0})
+        m[side] += amount
+        m["count"] += 1
+        if other and other != addr:
+            p = parties.setdefault((other, ticker or ""), {"address": other, "ticker": ticker or "",
+                                                         "sent": 0.0, "received": 0.0, "count": 0})
+            p[side] += amount
+            p["count"] += 1
+    top = sorted(parties.values(), key=lambda p: (p["count"], p["sent"] + p["received"]), reverse=True)
+    return jsonify({"result": {"months": sorted(months.values(), key=lambda m: m["month"]),
+                               "parties": top[:FLOW_TOP], "partyCount": len(parties),
+                               "partial": cut}})
+
+
 @bp.route("/legacy/<addr>")
 def legacy_address(addr):
     """Received, spent and balance of a legacy (pre Tritium) address from its outputs and
