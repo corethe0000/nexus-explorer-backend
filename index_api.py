@@ -334,6 +334,60 @@ def owner_transactions(genesis):
     return jsonify({"result": rows, "addresses": addrs, "next": nxt})
 
 
+#claims of one payment: the index keeps no link from a CREDIT to its DEBIT, so the CREDITs
+#between the same two accounts after it are asked from the node, oldest first
+CLAIM_CANDIDATES = 12
+CLAIM_CACHE_MAX = 5000
+claim_cache = {}
+
+
+def debit_claims(con, txid):
+    debits = con.execute(
+        "SELECT idx, height, from_addr, to_addr, amount FROM moves WHERE txid = ? AND op = 'DEBIT' "
+        "AND from_addr IS NOT NULL AND to_addr IS NOT NULL", (txid,)).fetchall()
+    found = []
+    for d in debits:
+        cands = con.execute(
+            "SELECT txid FROM moves WHERE from_addr = ? AND height >= ? AND op = 'CREDIT' AND to_addr = ? "
+            "ORDER BY height LIMIT ?", (d["from_addr"], d["height"], d["to_addr"], CLAIM_CANDIDATES)).fetchall()
+        claimed = 0.0
+        for (cand,) in cands:
+            tx = api("ledger/get/transaction", _timeout=15, hash=cand) or {}
+            for c in tx.get("contracts") or []:
+                if c.get("OP") == "CREDIT" and c.get("txid") == txid and c.get("contract", 0) == d["idx"]:
+                    found.append({"contract": d["idx"], "txid": cand, "time": tx.get("timestamp"),
+                                  "amount": c.get("amount"), "by": (c.get("to") or {}).get("address")})
+                    claimed += c.get("amount") or 0
+            if d["amount"] and claimed >= d["amount"]:
+                break
+    return found
+
+
+@bp.route("/tx/<txid>/claims")
+def tx_claims(txid):
+    """CREDITs that claimed the DEBITs of one transaction: [{contract, txid, time, amount, by}]"""
+    txid = txid.lower()
+    if len(txid) != 128 or not set(txid) <= HEX_CHARS:
+        return jsonify({"result": []})
+    if txid in claim_cache:
+        return jsonify({"result": claim_cache[txid]})
+    con = db()
+    if not con:
+        return unavailable()
+    try:
+        with con:
+            found = debit_claims(con, txid)
+    except Exception:
+        #node or index trouble: no answer, the page shows the claim status only
+        return jsonify({"result": []})
+    #a claim never goes away, an empty answer may change later
+    if found:
+        if len(claim_cache) >= CLAIM_CACHE_MAX:
+            claim_cache.clear()
+        claim_cache[txid] = found
+    return jsonify({"result": found})
+
+
 SEARCH_LIMIT = 50
 SEARCH_MAX_LEN = 64
 #searchable by name: tokens (ticker), global names, namespaces, assets; local names are
