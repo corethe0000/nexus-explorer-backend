@@ -594,7 +594,7 @@ def cached(key):
 
 KNOWN_CACHES = {"richlist", "trustlist", "globalnames", "namespaces", "tokens", "ledgermetrics",
                 "markets", "assets", "tokenholders", "daily", "richchains", "legacyrich",
-                "staking", "supplyfix"}
+                "staking", "supplyfix", "sysmetrics"}
 USER_ACCOUNTS = (("finance/get/account", "default"), ("finance/get/trust", "trust"))
 
 

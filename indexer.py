@@ -1082,6 +1082,8 @@ def refresh_caches(db):
         "tokens": lambda: api("register/list/finance:tokens", sort="maxsupply", limit=1000),
         #takes the node over 30 s, too slow to ask per page view
         "ledgermetrics": lambda: api("ledger/get/metrics"),
+        #up to 15 s on a node that has not answered it lately (home and metrics pages)
+        "sysmetrics": lambda: api("system/get/metrics"),
         "markets": markets,
         "assets": assets,
         "daily": lambda: update_daily(db),
