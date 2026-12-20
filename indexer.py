@@ -938,13 +938,32 @@ def largest_payments(db):
     return out
 
 
+def name_targets(db, names):
+    """Adds what each global name points to, from the registers table of the hourly owner scan"""
+    if not isinstance(names, list):
+        return names
+    for n in names:
+        r = db.execute("SELECT kind, ticker, balance, name, info FROM registers WHERE address = ?",
+                       (n.get("register"),)).fetchone()
+        if not r:
+            continue
+        kind, ticker, balance, name, info = r
+        target = {"kind": kind, "ticker": ticker, "name": name}
+        if kind in ("account", "trust"):
+            target["balance"] = balance
+            if kind == "trust" and info:
+                target["stake"] = json.loads(info).get("stake")
+        n["target"] = target
+    return names
+
+
 def refresh_caches(db):
     jobs = {
         "richlist": lambda: api("register/list/finance:accounts,finance:trust",
                                 sort="total", order="desc", limit=500, page=0,
                                 where="results.token=0"),
         "trustlist": lambda: api("register/list/finance:trust", sort="trust", order="desc", limit=2000),
-        "globalnames": lambda: api("register/list/names:global", limit=5000),
+        "globalnames": lambda: name_targets(db, api("register/list/names:global", limit=5000)),
         "namespaces": lambda: api("register/list/names:namespaces", limit=5000),
         "tokens": lambda: api("register/list/finance:tokens", sort="maxsupply", limit=1000),
         #takes the node over 30 s, too slow to ask per page view
