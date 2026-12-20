@@ -260,10 +260,14 @@ def address_summary(addr):
     if not con:
         return unavailable()
     with con:
+        #txid is not in the address indexes: read it only for the two largest payments below
         rows = con.execute(
-            "SELECT txid, time, op, from_addr, to_addr, amount, ticker FROM moves "
-            "WHERE (from_addr = ? OR to_addr = ?) AND amount > 0 ORDER BY height DESC LIMIT ?",
-            (addr, addr, FLOW_MAX_MOVES + 1)).fetchall()
+            "SELECT height, time, op, from_addr, to_addr, amount, ticker FROM ("
+            "SELECT height, time, op, from_addr, to_addr, amount, ticker FROM moves WHERE from_addr = ? "
+            "UNION ALL SELECT height, time, op, from_addr, to_addr, amount, ticker FROM moves "
+            "WHERE to_addr = ? AND (from_addr IS NULL OR from_addr <> ?)) "
+            "WHERE amount > 0 ORDER BY height DESC LIMIT ?",
+            (addr, addr, addr, FLOW_MAX_MOVES + 1)).fetchall()
     cut = len(rows) > FLOW_MAX_MOVES
     rows = rows[:FLOW_MAX_MOVES]
     if not rows:
@@ -271,9 +275,10 @@ def address_summary(addr):
     days, parties = set(), set()
     count_in = count_out = 0
     big_in = big_out = None
-    for txid, t, op, frm, to, amount, ticker in rows:
+    for h, t, op, frm, to, amount, ticker in rows:
         days.add(t // 86400)
-        move = {"txid": txid, "time": t, "amount": amount, "ticker": ticker}
+        move = {"height": h, "op": op, "from": frm, "to": to, "time": t, "amount": amount,
+                "ticker": ticker}
         if op == "CREDIT" and to == addr and frm and frm != addr:
             count_in += 1
             parties.add(frm)
@@ -285,6 +290,15 @@ def address_summary(addr):
                 parties.add(to)
             if not big_out or amount > big_out["amount"]:
                 big_out = {**move, "address": to}
+    with con:
+        for big in (big_in, big_out):
+            if big:
+                row = con.execute(
+                    "SELECT txid FROM moves WHERE height = ? AND op = ? AND from_addr IS ? "
+                    "AND to_addr IS ? AND amount = ? LIMIT 1",
+                    (big.pop("height"), big.pop("op"), big.pop("from"), big.pop("to"),
+                     big["amount"])).fetchone()
+                big["txid"] = row[0] if row else None
     return jsonify({"result": {
         "first": min(r[1] for r in rows), "last": max(r[1] for r in rows),
         "days": sorted(days), "in": count_in, "out": count_out, "parties": len(parties),

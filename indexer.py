@@ -49,8 +49,8 @@ CREATE TABLE IF NOT EXISTS moves (
   txid TEXT, idx INTEGER, height INTEGER, time INTEGER, op TEXT,
   from_addr TEXT, from_name TEXT, to_addr TEXT, to_name TEXT,
   amount REAL, ticker TEXT, recipient TEXT, PRIMARY KEY (txid, idx));
-CREATE INDEX IF NOT EXISTS moves_from ON moves(from_addr, height);
-CREATE INDEX IF NOT EXISTS moves_to ON moves(to_addr, height);
+CREATE INDEX IF NOT EXISTS moves_from_c ON moves(from_addr, height, time, op, to_addr, amount, ticker);
+CREATE INDEX IF NOT EXISTS moves_to_c ON moves(to_addr, height, time, op, from_addr, amount, ticker);
 CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, updated INTEGER, data TEXT);
 CREATE TABLE IF NOT EXISTS registers (
   address TEXT PRIMARY KEY, owner TEXT, kind TEXT, name TEXT, token TEXT, ticker TEXT,
@@ -102,6 +102,10 @@ def connect(path=INDEX_DB):
     #moves made before the recipient column (profile a TRANSFER sends a register to)
     if "recipient" not in [c[1] for c in db.execute("PRAGMA table_info(moves)")]:
         db.execute("ALTER TABLE moves ADD COLUMN recipient TEXT")
+    #the address pages read time, op, the other side, amount and ticker of every move: kept in
+    #the index, a first visit no longer fetches thousands of rows scattered over the table
+    for old in ("moves_from", "moves_to"):
+        db.execute(f"DROP INDEX IF EXISTS {old}")
     db.execute("CREATE INDEX IF NOT EXISTS moves_recipient ON moves(recipient, height) WHERE recipient IS NOT NULL")
     #txs made before the kind column
     if "kind" not in [c[1] for c in db.execute("PRAGMA table_info(txs)")]:
