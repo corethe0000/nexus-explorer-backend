@@ -114,7 +114,7 @@ def largest():
     return jsonify({"result": rows[:limit], "days": days, "updated": row["updated"]})
 
 
-def moves_page(con, addrs, before, limit, ops=None, skip_ops=None):
+def moves_page(con, addrs, before, limit, ops=None, skip_ops=None, match=None):
     """Transactions moving value to or from any of addrs below height `before`, newest first:
     (rows, next cursor). One ordered index walk per address and side reads only limit + 1
     rows each; one IN / OR query would read every move of a busy account before sorting"""
@@ -123,6 +123,8 @@ def moves_page(con, addrs, before, limit, ops=None, skip_ops=None):
         where, extra = f" AND op IN ({marks(ops)})", tuple(ops)
     elif skip_ops:
         where, extra = f" AND op NOT IN ({marks(skip_ops)})", tuple(skip_ops)
+    if match:
+        where += f" AND {match}"
     found = []
     for col in ("from_addr", "to_addr"):
         for a in addrs:
@@ -250,9 +252,13 @@ def is_legacy(addr):
 TOKEN_MAX_ACCOUNTS = 500
 
 
+TRANSFER_MATCH = "(op = 'DEBIT' OR (op = 'CREDIT' AND from_addr = to_addr))"
+
+
 @bp.route("/token/<addr>/transfers")
 def token_transfers(addr):
-    """Payments of one token, newest first: DEBITs from the token itself or any of its accounts"""
+    """Payments of one token, newest first: DEBITs from the token itself or any of its accounts,
+    and payments the sender took back (CREDIT to itself)"""
     con = db()
     if not con:
         return unavailable()
@@ -262,7 +268,7 @@ def token_transfers(addr):
         accounts = [r[0] for r in con.execute(
             "SELECT address FROM registers WHERE kind = 'account' AND token = ? LIMIT ?",
             (addr, TOKEN_MAX_ACCOUNTS)).fetchall()]
-        rows, nxt = moves_page(con, [addr, *accounts], before, limit, ops=("DEBIT",))
+        rows, nxt = moves_page(con, [addr, *accounts], before, limit, match=TRANSFER_MATCH)
     return jsonify({"result": rows, "next": nxt, "accounts": len(accounts)})
 
 
