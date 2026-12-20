@@ -252,6 +252,29 @@ def is_legacy(addr):
 TOKEN_MAX_ACCOUNTS = 500
 
 
+#value moves that can bring funds into an account from outside
+FUNDING_OPS = ("DEBIT", "CREDIT", "LEGACY", "MIGRATE")
+
+
+@bp.route("/address/<addr>/funded")
+def address_funded(addr):
+    """First value that reached an account from another address: the payment that funded it.
+    from_addr is null when it came in from a legacy address (LEGACY / MIGRATE)"""
+    con = db()
+    if not con:
+        return unavailable()
+    with con:
+        row = con.execute(
+            "SELECT txid, height, time, op, from_addr, amount, ticker FROM moves "
+            f"WHERE to_addr = ? AND op IN ({marks(FUNDING_OPS)}) AND amount > 0 "
+            "AND (from_addr IS NULL OR from_addr <> ?) ORDER BY height LIMIT 1",
+            (addr, *FUNDING_OPS, addr)).fetchone()
+    if not row:
+        return jsonify({"result": None})
+    keys = ("txid", "height", "time", "op", "from_addr", "amount", "ticker")
+    return jsonify({"result": dict(zip(keys, row))})
+
+
 TRANSFER_MATCH = "(op = 'DEBIT' OR (op = 'CREDIT' AND from_addr = to_addr))"
 
 
