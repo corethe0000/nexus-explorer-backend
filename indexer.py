@@ -889,6 +889,78 @@ def start_legacy_rich(db):
     legacy_rich_thread.start()
 
 
+#the node keeps a block's mint as int32_t (TAO/Ledger/types/state.h), so a reward above
+#2147.48 NXS loses whole multiples of 2^32 units and its supply total counts them short
+MINT_WRAP = 2 ** 32 / 1e6
+SUPPLY_FIX_SECONDS = 600
+supply_fix_thread = None
+
+
+def supply_fix(since):
+    """NXS the node's supply misses: per block, the rewards paid minus the stored mint, where
+    that is a whole number of MINT_WRAP. Reads reward transactions above height since"""
+    con = sqlite3.connect(f"file:{INDEX_DB}?mode=ro", uri=True, timeout=30)
+    top = con.execute("SELECT MAX(height) FROM blocks").fetchone()[0] or 0
+    paid = {}
+    for txid, height, tx_type in con.execute(
+            "SELECT txid, height, type FROM txs WHERE kind = 'reward' AND height > ? AND height <= ?",
+            (since, top)):
+        legacy = tx_type in LEGACY_REWARD_TYPES
+        for op, amount in con.execute("SELECT op, amount FROM moves WHERE txid = ?", (txid,)):
+            if legacy and op == "LEGACY":
+                paid[height] = paid.get(height, 0.0) + (amount or 0)
+            elif legacy and op == "LEGACY_IN":
+                paid[height] = paid.get(height, 0.0) - (amount or 0)
+            elif not legacy and op in REWARD_OPS:
+                paid[height] = paid.get(height, 0.0) + (amount or 0)
+    wrapped = []
+    for height, reward in sorted(paid.items()):
+        row = con.execute("SELECT mint, time, channel FROM blocks WHERE height = ?", (height,)).fetchone()
+        if not row or row[0] is None:
+            continue
+        times = round((reward - row[0]) / MINT_WRAP)
+        if times and abs(reward - row[0] - times * MINT_WRAP) < 1:
+            wrapped.append({"height": height, "time": row[1], "channel": row[2], "mint": row[0],
+                            "reward": round(reward, 6), "missing": round(times * MINT_WRAP, 6)})
+    con.close()
+    return top, wrapped
+
+
+def start_supply_fix(db):
+    """Once the chain and the legacy inputs are complete: the first run reads every reward
+    (about half an hour, in a thread), later runs only the new blocks"""
+    global supply_fix_thread
+    if legacy_inputs_low(db) > 1 or get_meta(db, "backfill_low") not in ("0", "1"):
+        return
+    if supply_fix_thread and supply_fix_thread.is_alive():
+        return
+    age = cache_age(db, "supplyfix")
+    if age is not None and age < SUPPLY_FIX_SECONDS:
+        return
+    row = db.execute("SELECT data FROM cache WHERE key = 'supplyfix'").fetchone()
+    old = json.loads(row[0]) if row else {"height": 0, "blocks": []}
+
+    def run():
+        try:
+            top, wrapped = supply_fix(old["height"])
+            blocks = old["blocks"] + wrapped
+            data = {"height": top, "missing": round(sum(b["missing"] for b in blocks), 6),
+                    "blocks": blocks}
+            con = sqlite3.connect(INDEX_DB, timeout=60)
+            with con:
+                con.execute("INSERT OR REPLACE INTO cache VALUES (?,?,?)",
+                            ("supplyfix", int(time.time()), json.dumps(data)))
+            con.close()
+            if wrapped or not old["height"]:
+                log.info("supply fix: %s blocks, %s NXS missing from the node's supply",
+                         len(blocks), data["missing"])
+        except Exception as e:
+            log.warning("supply fix failed: %s", e)
+
+    supply_fix_thread = threading.Thread(target=run, daemon=True)
+    supply_fix_thread.start()
+
+
 #days, 0 = all time
 LARGEST_PERIODS = (7, 30, 365, 0)
 LARGEST_ROWS = 50
@@ -1022,6 +1094,7 @@ def refresh_caches(db):
     if age is None or age >= OWNERS_SECONDS:
         jobs["tokenholders"] = lambda: scan_owners(db)
     start_legacy_rich(db)
+    start_supply_fix(db)
     for key, job in jobs.items():
         try:
             data = job()
