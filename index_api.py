@@ -475,3 +475,37 @@ def find_user(username):
         user_cache.clear()
     user_cache[name] = (time.time(), result)
     return jsonify({"result": result})
+
+
+#account names (user:account) to addresses, for the explorer's address labels; kept a day
+ACCOUNT_NAMES_MAX = 50
+ACCOUNT_CACHE_SECONDS = 86400
+account_cache = {}
+
+
+@bp.route("/accounts")
+def account_addresses():
+    """Address of each name in names=a:b,c:d (at most 50); unknown names answer null"""
+    names = [n.strip() for n in (request.args.get("names") or "").split(",") if n.strip()]
+    result = {}
+    for name in names[:ACCOUNT_NAMES_MAX]:
+        if ":" not in name or len(name) > 2 * SEARCH_MAX_LEN:
+            result[name] = None
+            continue
+        hit = account_cache.get(name)
+        if hit and time.time() - hit[0] < ACCOUNT_CACHE_SECONDS:
+            result[name] = hit[1]
+            continue
+        try:
+            address = (api("finance/get/account", _timeout=15, name=name) or {}).get("address")
+        except requests.HTTPError:
+            address = None
+        except Exception:
+            #no answer is no proof the name is unknown, ask again next time
+            result[name] = None
+            continue
+        if len(account_cache) >= USER_CACHE_MAX:
+            account_cache.clear()
+        account_cache[name] = (time.time(), address)
+        result[name] = address
+    return jsonify({"result": result})
