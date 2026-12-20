@@ -247,6 +247,25 @@ def is_legacy(addr):
     return bool(addr) and not addr.startswith("8")
 
 
+TOKEN_MAX_ACCOUNTS = 500
+
+
+@bp.route("/token/<addr>/transfers")
+def token_transfers(addr):
+    """Payments of one token, newest first: DEBITs from the token itself or any of its accounts"""
+    con = db()
+    if not con:
+        return unavailable()
+    limit = arg_int("limit", 25, 1, MAX_LIMIT)
+    before = arg_int("before", 2 ** 31, 0, 2 ** 31)
+    with con:
+        accounts = [r[0] for r in con.execute(
+            "SELECT address FROM registers WHERE kind = 'account' AND token = ? LIMIT ?",
+            (addr, TOKEN_MAX_ACCOUNTS)).fetchall()]
+        rows, nxt = moves_page(con, [addr, *accounts], before, limit, ops=("DEBIT",))
+    return jsonify({"result": rows, "next": nxt, "accounts": len(accounts)})
+
+
 @bp.route("/address/<addr>/flow")
 def address_flow(addr):
     """Sent, received and rewards per UTC month and ticker, and the addresses dealt with most.

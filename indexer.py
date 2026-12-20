@@ -695,6 +695,7 @@ def assets():
 
 OWNERS_SECONDS = 3600
 HOLDERS_TOP = 100
+SPREAD_TOPS = (1, 10, 100)
 
 
 def token_holders(accounts_all):
@@ -709,8 +710,15 @@ def token_holders(accounts_all):
     out = {}
     for token, accounts in by_token.items():
         accounts.sort(key=lambda a: a["balance"], reverse=True)
+        per_owner = {}
+        for a in accounts:
+            per_owner[a["owner"]] = per_owner.get(a["owner"], 0) + a["balance"]
+        owned = sorted(per_owner.values(), reverse=True)
         out[token] = {"accounts": len(accounts),
-                      "owners": len({a["owner"] for a in accounts}),
+                      "owners": len(per_owner),
+                      "held": sum(owned),
+                      #balance of the largest 1, 10 and 100 holders (signature chains)
+                      "spread": {str(n): sum(owned[:n]) for n in SPREAD_TOPS},
                       "top": accounts[:HOLDERS_TOP]}
     return out
 
