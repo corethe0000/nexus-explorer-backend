@@ -738,7 +738,7 @@ RICH_CHAINS = 500
 
 def rich_chains(rows):
     """NXS per signature chain over all its accounts and trust accounts (balance + stake):
-    {chains: how many hold any NXS, top: the largest RICH_CHAINS}"""
+    {chains: how many hold any NXS, top: the largest RICH_CHAINS, total: all NXS in them}"""
     chains = {}
     for address, owner, kind, _n, token, _t, balance, info, *_ in rows:
         if kind not in ("account", "trust") or token not in ("0", None):
@@ -755,7 +755,8 @@ def rich_chains(rows):
         if c["total"] > 0:
             held.append(c)
     held.sort(key=lambda c: c["total"], reverse=True)
-    return {"chains": len(held), "top": held[:RICH_CHAINS]}
+    total = round(sum(c["total"] for c in held), 6)
+    return {"chains": len(held), "top": held[:RICH_CHAINS], "total": total}
 
 
 def scan_owners(db):
