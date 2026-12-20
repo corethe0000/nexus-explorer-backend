@@ -252,6 +252,45 @@ def is_legacy(addr):
 TOKEN_MAX_ACCOUNTS = 500
 
 
+@bp.route("/address/<addr>/summary")
+def address_summary(addr):
+    """First and last value move, the UTC days with one, the largest payment in and out,
+    payment counts and how many other addresses paid or were paid"""
+    con = db()
+    if not con:
+        return unavailable()
+    with con:
+        rows = con.execute(
+            "SELECT txid, time, op, from_addr, to_addr, amount, ticker FROM moves "
+            "WHERE (from_addr = ? OR to_addr = ?) AND amount > 0 ORDER BY height DESC LIMIT ?",
+            (addr, addr, FLOW_MAX_MOVES + 1)).fetchall()
+    cut = len(rows) > FLOW_MAX_MOVES
+    rows = rows[:FLOW_MAX_MOVES]
+    if not rows:
+        return jsonify({"result": None})
+    days, parties = set(), set()
+    count_in = count_out = 0
+    big_in = big_out = None
+    for txid, t, op, frm, to, amount, ticker in rows:
+        days.add(t // 86400)
+        move = {"txid": txid, "time": t, "amount": amount, "ticker": ticker}
+        if op == "CREDIT" and to == addr and frm and frm != addr:
+            count_in += 1
+            parties.add(frm)
+            if not big_in or amount > big_in["amount"]:
+                big_in = {**move, "address": frm}
+        elif op == "DEBIT" and frm == addr:
+            count_out += 1
+            if to and to != addr:
+                parties.add(to)
+            if not big_out or amount > big_out["amount"]:
+                big_out = {**move, "address": to}
+    return jsonify({"result": {
+        "first": min(r[1] for r in rows), "last": max(r[1] for r in rows),
+        "days": sorted(days), "in": count_in, "out": count_out, "parties": len(parties),
+        "biggestIn": big_in, "biggestOut": big_out, "cut": cut}})
+
+
 #value moves that can bring funds into an account from outside
 FUNDING_OPS = ("DEBIT", "CREDIT", "LEGACY", "MIGRATE")
 
@@ -407,11 +446,17 @@ def owner_registers(genesis):
                 "ORDER BY kind, COALESCE(balance, 0) DESC, modified DESC LIMIT ?",
                 (genesis, OWNER_LIMIT)).fetchall()
             updated = con.execute("SELECT updated FROM cache WHERE key = 'tokenholders'").fetchone()
+            nxs = con.execute(
+                "SELECT COUNT(*), SUM(balance > 0), SUM(balance) FROM registers "
+                "WHERE owner = ? AND kind IN ('account', 'trust') AND ticker = 'NXS'",
+                (genesis,)).fetchone()
     except sqlite3.OperationalError:
         #index made by an indexer without the owner table
         return unavailable()
     regs = [{**dict(r), "info": json.loads(r["info"]) if r["info"] else None} for r in rows]
     return jsonify({"result": {"registers": regs, "total": total,
+                               "nxs": {"accounts": nxs[0], "funded": nxs[1] or 0,
+                                       "balance": round(nxs[2] or 0, 6)},
                                "updated": updated[0] if updated else None}})
 
 
