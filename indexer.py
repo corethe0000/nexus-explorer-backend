@@ -10,6 +10,7 @@ The Flask app (app.py) serves the data under /explorer/... when INDEX_DB exists.
 """
 import heapq
 import json
+import math
 import logging
 import os
 import sqlite3
@@ -957,6 +958,38 @@ def name_targets(db, names):
     return names
 
 
+#core TAO/Ledger stake.cpp StakeRate: 0.5 % growing to 3 % once trust reaches ONE_YEAR (364 days)
+STAKE_YEAR = 60 * 60 * 24 * 28 * 13
+STAKE_SIZES = (1000, 10000, 100000, 1000000)
+
+
+def stake_rate(trust):
+    return min(0.03, 0.025 * math.log10(9.0 * trust / STAKE_YEAR + 1.0) + 0.005)
+
+
+def staking_summary(db):
+    """Every trust account with stake, from the hourly owner scan: totals, rates and stake sizes"""
+    rows = db.execute("SELECT json_extract(info, '$.stake'), json_extract(info, '$.trust') FROM registers "
+                      "WHERE kind = 'trust' AND json_extract(info, '$.stake') > 0").fetchall()
+    if not rows:
+        return None
+    rates = {}
+    sizes = [{"below": b, "count": 0, "stake": 0.0} for b in STAKE_SIZES] + [{"below": None, "count": 0, "stake": 0.0}]
+    for stake, trust in rows:
+        rate = round(stake_rate(trust or 0) * 100, 1)
+        band = 3.0 if rate >= 3.0 else math.floor(rate * 2) / 2
+        r = rates.setdefault(band, {"rate": band, "count": 0, "stake": 0.0})
+        r["count"] += 1
+        r["stake"] += stake
+        size = next(x for x in sizes if x["below"] is None or stake < x["below"])
+        size["count"] += 1
+        size["stake"] += stake
+    total = sum(r[0] for r in rows)
+    yearly = sum(stake * stake_rate(trust or 0) for stake, trust in rows)
+    return {"stakers": len(rows), "staked": total, "yearly": yearly,
+            "rates": sorted(rates.values(), key=lambda r: r["rate"]), "sizes": sizes}
+
+
 def refresh_caches(db):
     jobs = {
         "richlist": lambda: api("register/list/finance:accounts,finance:trust",
@@ -973,6 +1006,7 @@ def refresh_caches(db):
         "daily": lambda: update_daily(db),
         #under a second on mainnet with txs_amount
         "largest": lambda: largest_payments(db),
+        "staking": lambda: staking_summary(db),
     }
     #the full register scan only once an hour; token holders come out of it
     age = cache_age(db, "tokenholders")
